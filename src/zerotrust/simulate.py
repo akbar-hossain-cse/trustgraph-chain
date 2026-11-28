@@ -21,7 +21,7 @@ import torch
 from src.eval.threshold import best_threshold
 from src.features.load_data import load_config
 
-MODELS = ["rf", "static_gnn", "tgnn", "static_gnn_adv", "tgnn_adv"]
+MODELS = ["rf_snap", "static_gnn", "tgnn", "static_gnn_adv", "tgnn_adv"]
 P0 = dict(T=40, episodes=300, nb=150, p_succ=0.6, stepup_mult=0.25, topk=3, lam=0.5,
           budgets=(0.01, 0.002, 0.0005), cal_episodes=60)
 
