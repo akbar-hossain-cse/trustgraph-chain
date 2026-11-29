@@ -74,6 +74,13 @@ def make_det(name, va, te):
     return det_from(te, t["p"] >= thr), det_from(va, v["p"] >= thr), thr
 
 
+def evasive_alerts(name, level, thr):
+    """Attack-flow alerts under an evasion level, using the detector's own validation threshold."""
+    key = f"{'rf' if name == 'rf_snap' else name}__{level}"
+    z = np.load("results/preds/evasive_scores.npz")
+    return (z[key] >= thr) if key in z.files else None
+
+
 def calibrate(ctx, det, rng, P):
     """Per-host risk thresholds so that benign traffic exceeds them at most `budget` of host-steps."""
     n, rows = ctx["n"], []
@@ -179,15 +186,20 @@ def main():
     ap.add_argument("--T", type=int, default=P0["T"])
     ap.add_argument("--p-succ", type=float, default=P0["p_succ"])
     ap.add_argument("--models", nargs="+", default=MODELS)
+    ap.add_argument("--level", default="clean",
+                    help="clean, L3_detector, H3_matched_pad, S1_src16_a0.50 or S2_src16_a1.00")
+    ap.add_argument("--budgets", type=float, nargs=3, default=list(P0["budgets"]),
+                    help="false-trigger budgets for step-up, restrict, quarantine")
     a = ap.parse_args()
-    P = dict(P0, episodes=a.episodes, T=a.T, p_succ=a.p_succ)
+    P = dict(P0, episodes=a.episodes, T=a.T, p_succ=a.p_succ, budgets=tuple(a.budgets))
     seed = load_config()["seed"]
 
     hosts, tr, va, te = load_graph()
     ctx = build_context(hosts, tr, P)
     print(f"internal hosts {len(ctx['internal'])} | attacker start pool {len(ctx['starts'])} | "
           f"allowed directed pairs {int(ctx['allowed'].sum())} of {len(ctx['internal']) ** 2 - len(ctx['internal'])} "
-          f"| T={P['T']} episodes={P['episodes']} p_succ={P['p_succ']}")
+          f"| T={P['T']} episodes={P['episodes']} p_succ={P['p_succ']} "
+          f"| attacker level={a.level} | budgets={P['budgets']}")
 
     dets = {"oracle": (det_from(te, te[1] == 1), det_from(va, va[1] == 1))}
     for m in a.models:
@@ -198,7 +210,14 @@ def main():
         if r is None:
             print("skip", m, "(prediction order does not match snapshots)")
             continue
-        dets[m] = r[:2]
+        dt, dv, thr = r
+        if a.level != "clean":
+            ea = evasive_alerts(m, a.level, thr)
+            if ea is None:
+                print("skip", m, f"(no evasive scores for {a.level})")
+                continue
+            dt = dict(dt, atk=ea)
+        dets[m] = (dt, dv)
 
     base = dets["oracle"][0]
     rows = [summarise("perimeter", "none", ctx, base, None, P, seed),
@@ -209,8 +228,10 @@ def main():
         print("done:", name, flush=True)
     df = pd.DataFrame(rows)
     Path("results").mkdir(exist_ok=True)
-    df.to_csv("results/zerotrust_results.csv", index=False)
-    print("\n" + df.to_string(index=False))
+    df.to_csv(f"results/zerotrust_results_{a.level}.csv", index=False)
+    cols = ["policy", "detector", "hosts_compromised", "contained_%", "steps_to_contain",
+            "benign_blocked_%", "episodes_false_quarantine_%"]
+    print("\n" + df[cols].to_string(index=False))
 
 
 if __name__ == "__main__":
